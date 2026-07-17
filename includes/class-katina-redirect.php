@@ -1,0 +1,116 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+class KATINA_Redirect {
+
+    public static function maybe_redirect_prefixed() {
+        if ( is_admin() || wp_doing_cron() || wp_doing_ajax() ) {
+            return;
+        }
+
+        $request_uri = self::get_request_path();
+        $prefix      = get_option( 'katina_link_prefix', 'go' );
+
+        if ( ! preg_match( '#^/' . preg_quote( $prefix, '#' ) . '/([^/\?]+)/?$#i', $request_uri, $matches ) ) {
+            return;
+        }
+
+        $slug = sanitize_title( $matches[1] );
+        $link = KATINA_Link::find_by_slug( $slug );
+
+        if ( ! $link ) {
+            return;
+        }
+
+        self::do_redirect( $link );
+    }
+
+    public static function maybe_redirect_fallback() {
+        if ( ! is_404() ) {
+            return;
+        }
+
+        $request_uri = self::get_request_path();
+
+        if ( ! preg_match( '#^/([^/\?]+)/?$#', $request_uri, $matches ) ) {
+            return;
+        }
+
+        $slug = sanitize_title( $matches[1] );
+        $link = KATINA_Link::find_by_slug( $slug );
+
+        if ( ! $link ) {
+            return;
+        }
+
+        self::do_redirect( $link );
+    }
+
+    /**
+     * A /<prefix>/<slug>/ request matches the rewrite rule and sets the
+     * katina_link_slug query var. When a live link exists, maybe_redirect_prefixed()
+     * has already redirected and exited on `init`. Reaching template_redirect with
+     * the query var still set therefore means the slug has no live link (deleted,
+     * trashed, or never existed), so return a real 404 instead of letting WordPress
+     * fall through to the front page with a 200.
+     */
+    public static function maybe_404_unmatched_link() {
+        $slug = get_query_var( 'katina_link_slug' );
+
+        if ( ! is_string( $slug ) || '' === $slug ) {
+            return;
+        }
+
+        global $wp_query;
+        if ( $wp_query ) {
+            $wp_query->set_404();
+        }
+        status_header( 404 );
+        nocache_headers();
+    }
+
+    private static function do_redirect( KATINA_Link $link ) {
+        $query_string = isset( $_SERVER['QUERY_STRING'] ) ? sanitize_text_field( wp_unslash( $_SERVER['QUERY_STRING'] ) ) : '';
+        $destination  = $link->get_final_destination_url( $query_string );
+
+        if ( ! $destination || ! KATINA_Link::is_safe_destination( $destination ) ) {
+            return;
+        }
+
+        if ( get_option( 'katina_enable_click_tracking', 'yes' ) === 'yes' ) {
+            try {
+                KATINA_Clicks::record( $link );
+            } catch ( \Throwable $e ) {
+                // Silently fail — redirect must always work
+            }
+        }
+
+        header( 'X-Robots-Tag: noindex, nofollow', true );
+        // Don't leak the originating page to the destination — small privacy win
+        // and reduces fingerprinting surface for the destination operator.
+        header( 'Referrer-Policy: no-referrer', true );
+        nocache_headers();
+
+        $redirect_type = $link->get_redirect_type();
+        wp_redirect( $destination, $redirect_type );
+        exit;
+    }
+
+    private static function get_request_path() {
+        $request_uri = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+        $parsed      = wp_parse_url( $request_uri );
+        $path        = isset( $parsed['path'] ) ? $parsed['path'] : '/';
+
+        $home_path = wp_parse_url( home_url(), PHP_URL_PATH );
+        if ( $home_path && $home_path !== '/' ) {
+            $path = substr( $path, strlen( $home_path ) );
+            if ( $path === false ) {
+                $path = '/';
+            }
+        }
+
+        return $path;
+    }
+}
