@@ -1,10 +1,10 @@
 === Katina Link Manager ===
-Contributors: markzahra
+Contributors: jeangalea
 Tags: affiliate links, link management, link cloaking, redirect, link tracking
 Requires at least: 6.2
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.1.5
+Stable tag: 1.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -36,6 +36,7 @@ Katina Link Manager helps you manage all your outbound links in one place. Creat
 * Nofollow, sponsored, UGC rel attributes
 * Query string passthrough
 * Dashboard with click statistics and health overview
+* Reports: clicks per day, top referrers, top countries, per link or site-wide, with CSV export
 * Setup wizard with migration detection
 
 == Installation ==
@@ -66,10 +67,17 @@ Link health monitoring is optional and turned off by default. When you enable it
 
 1. Dashboard — total links, clicks, and link-health at a glance.
 2. Add or edit a cloaked link: destination, redirect type, rel attributes, categories, and tags.
-3. All your links in one list with click counts and health status.
-4. Guided setup wizard with automatic migration detection.
+3. Reports — clicks over time, top referrers, and top countries, for one link or all of them.
+4. All your links in one list with click counts and health status.
+5. Guided setup wizard with automatic migration detection.
 
 == Changelog ==
+
+= 1.2.0 =
+* New Reports screen. Clicks per day, top referrers, top countries, and top links, over a date range you pick (or one of the presets: 7, 30, 90, 365 days, this month, last month, year to date).
+* Reports work across every link or for a single link — pick one from the Link filter, or click through from Top links.
+* Export the clicks in the selected range to CSV.
+* The chart is drawn server-side as inline SVG, so the screen pulls in no charting library and no external assets.
 
 = 1.1.5 =
 * Link health checks are now off by default and require explicit opt-in. They no longer run on activation; enable them under Settings → Modules to start the background checks. This makes the plugin's outbound requests fully opt-in.

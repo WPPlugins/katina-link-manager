@@ -30,6 +30,7 @@ final class Katina_Link_Manager {
         if ( is_admin() ) {
             KATINA_Admin::init();
             KATINA_Settings::init();
+            KATINA_Reports::init();
             KATINA_Tools::init();
             KATINA_CSV::init();
             KATINA_Setup_Wizard::init();

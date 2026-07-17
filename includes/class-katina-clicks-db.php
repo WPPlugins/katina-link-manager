@@ -105,37 +105,188 @@ class KATINA_Clicks_DB {
         ) );
     }
 
-    public static function get_clicks_by_day( $link_id, $days = 30 ) {
+    /**
+     * Reporting queries below take an explicit [$from, $to) datetime window and an
+     * optional $link_id. Passing 0 for $link_id reports across every link.
+     *
+     * $to is exclusive so callers can pass the day after the last day they want
+     * and still capture clicks logged during it.
+     */
+
+    /**
+     * Clicks grouped by UTC hour (the leading 13 chars of the stored datetime,
+     * "Y-m-d H"). We bucket by hour in SQL with a plain string op — portable
+     * across MySQL/MariaDB and SQLite, unlike date arithmetic — then the caller
+     * shifts each hour to the site's local day. Hour granularity is exact for
+     * whole-hour timezones; a half-hour zone can misplace clicks in the ~30 min
+     * around local midnight onto the neighbouring day, which is immaterial for a
+     * daily chart. Row count is bounded (<= 24 x days).
+     */
+    public static function get_clicks_by_hour( $from, $to, $link_id = 0 ) {
         global $wpdb;
         $table = self::get_table_name();
-        $since = gmdate( 'Y-m-d H:i:s', strtotime( "-{$days} days" ) );
+
+        if ( $link_id > 0 ) {
+            return $wpdb->get_results( $wpdb->prepare(
+                "SELECT SUBSTR(clicked_at, 1, 13) as utc_hour, COUNT(*) as clicks
+                 FROM {$table}
+                 WHERE is_bot = 0 AND link_id = %d AND clicked_at >= %s AND clicked_at < %s
+                 GROUP BY utc_hour
+                 ORDER BY utc_hour ASC",
+                $link_id,
+                $from,
+                $to
+            ) );
+        }
 
         return $wpdb->get_results( $wpdb->prepare(
-            "SELECT DATE(clicked_at) as click_date, COUNT(*) as clicks
+            "SELECT SUBSTR(clicked_at, 1, 13) as utc_hour, COUNT(*) as clicks
              FROM {$table}
-             WHERE link_id = %d AND clicked_at >= %s AND is_bot = 0
-             GROUP BY DATE(clicked_at)
-             ORDER BY click_date ASC",
-            $link_id,
-            $since
+             WHERE is_bot = 0 AND clicked_at >= %s AND clicked_at < %s
+             GROUP BY utc_hour
+             ORDER BY utc_hour ASC",
+            $from,
+            $to
         ) );
     }
 
-    public static function get_top_referrers( $link_id, $days = 30, $limit = 10 ) {
+    public static function get_top_referrers( $from, $to, $limit = 10, $link_id = 0 ) {
         global $wpdb;
         $table = self::get_table_name();
-        $since = gmdate( 'Y-m-d H:i:s', strtotime( "-{$days} days" ) );
+
+        if ( $link_id > 0 ) {
+            return $wpdb->get_results( $wpdb->prepare(
+                "SELECT referrer, COUNT(*) as clicks
+                 FROM {$table}
+                 WHERE is_bot = 0 AND referrer != '' AND link_id = %d
+                   AND clicked_at >= %s AND clicked_at < %s
+                 GROUP BY referrer
+                 ORDER BY clicks DESC
+                 LIMIT %d",
+                $link_id,
+                $from,
+                $to,
+                $limit
+            ) );
+        }
 
         return $wpdb->get_results( $wpdb->prepare(
             "SELECT referrer, COUNT(*) as clicks
              FROM {$table}
-             WHERE link_id = %d AND clicked_at >= %s AND is_bot = 0 AND referrer != ''
+             WHERE is_bot = 0 AND referrer != ''
+               AND clicked_at >= %s AND clicked_at < %s
              GROUP BY referrer
              ORDER BY clicks DESC
              LIMIT %d",
-            $link_id,
-            $since,
+            $from,
+            $to,
             $limit
+        ) );
+    }
+
+    public static function get_top_countries( $from, $to, $limit = 20, $link_id = 0 ) {
+        global $wpdb;
+        $table = self::get_table_name();
+
+        if ( $link_id > 0 ) {
+            return $wpdb->get_results( $wpdb->prepare(
+                "SELECT country_code, COUNT(*) as clicks
+                 FROM {$table}
+                 WHERE is_bot = 0 AND country_code != '' AND link_id = %d
+                   AND clicked_at >= %s AND clicked_at < %s
+                 GROUP BY country_code
+                 ORDER BY clicks DESC
+                 LIMIT %d",
+                $link_id,
+                $from,
+                $to,
+                $limit
+            ) );
+        }
+
+        return $wpdb->get_results( $wpdb->prepare(
+            "SELECT country_code, COUNT(*) as clicks
+             FROM {$table}
+             WHERE is_bot = 0 AND country_code != ''
+               AND clicked_at >= %s AND clicked_at < %s
+             GROUP BY country_code
+             ORDER BY clicks DESC
+             LIMIT %d",
+            $from,
+            $to,
+            $limit
+        ) );
+    }
+
+    public static function get_clicks_in_range( $from, $to, $link_id = 0 ) {
+        global $wpdb;
+        $table = self::get_table_name();
+
+        if ( $link_id > 0 ) {
+            return (int) $wpdb->get_var( $wpdb->prepare(
+                "SELECT COUNT(*) FROM {$table}
+                 WHERE is_bot = 0 AND link_id = %d AND clicked_at >= %s AND clicked_at < %s",
+                $link_id,
+                $from,
+                $to
+            ) );
+        }
+
+        return (int) $wpdb->get_var( $wpdb->prepare(
+            "SELECT COUNT(*) FROM {$table}
+             WHERE is_bot = 0 AND clicked_at >= %s AND clicked_at < %s",
+            $from,
+            $to
+        ) );
+    }
+
+    public static function get_top_links( $from, $to, $limit = 10 ) {
+        global $wpdb;
+        $table = self::get_table_name();
+
+        return $wpdb->get_results( $wpdb->prepare(
+            "SELECT c.link_id, p.post_title, COUNT(*) as clicks
+             FROM {$table} c
+             INNER JOIN {$wpdb->posts} p ON p.ID = c.link_id
+             WHERE c.is_bot = 0 AND c.clicked_at >= %s AND c.clicked_at < %s
+             GROUP BY c.link_id, p.post_title
+             ORDER BY clicks DESC
+             LIMIT %d",
+            $from,
+            $to,
+            $limit
+        ) );
+    }
+
+    /**
+     * Rows for the CSV export. Bots are included here (with the flag) so an
+     * export is a faithful dump of the log rather than a filtered view.
+     */
+    public static function get_clicks_for_export( $from, $to, $link_id = 0 ) {
+        global $wpdb;
+        $table = self::get_table_name();
+
+        if ( $link_id > 0 ) {
+            return $wpdb->get_results( $wpdb->prepare(
+                "SELECT c.clicked_at, c.link_id, p.post_title, c.referrer, c.country_code, c.is_bot
+                 FROM {$table} c
+                 LEFT JOIN {$wpdb->posts} p ON p.ID = c.link_id
+                 WHERE c.link_id = %d AND c.clicked_at >= %s AND c.clicked_at < %s
+                 ORDER BY c.clicked_at ASC",
+                $link_id,
+                $from,
+                $to
+            ) );
+        }
+
+        return $wpdb->get_results( $wpdb->prepare(
+            "SELECT c.clicked_at, c.link_id, p.post_title, c.referrer, c.country_code, c.is_bot
+             FROM {$table} c
+             LEFT JOIN {$wpdb->posts} p ON p.ID = c.link_id
+             WHERE c.clicked_at >= %s AND c.clicked_at < %s
+             ORDER BY c.clicked_at ASC",
+            $from,
+            $to
         ) );
     }
 
