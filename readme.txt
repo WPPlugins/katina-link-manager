@@ -4,7 +4,7 @@ Tags: affiliate links, link management, link cloaking, redirect, link tracking
 Requires at least: 6.2
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -72,6 +72,9 @@ Link health monitoring is optional and turned off by default. When you enable it
 5. Guided setup wizard with automatic migration detection.
 
 == Changelog ==
+
+= 1.2.1 =
+* Cloaked link paths are now disallowed in robots.txt (using your configured prefix). The redirects already sent X-Robots-Tag: noindex; the Disallow also keeps crawlers from spending crawl budget fetching redirect URLs just to be told noindex. Sites that discourage search engines are left untouched.
 
 = 1.2.0 =
 * New Reports screen. Clicks per day, top referrers, top countries, and top links, over a date range you pick (or one of the presets: 7, 30, 90, 365 days, this month, last month, year to date).

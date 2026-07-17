@@ -21,6 +21,7 @@ final class Katina_Link_Manager {
     private function init_hooks() {
         add_action( 'init', array( 'KATINA_Post_Type', 'register' ), 0 );
         add_action( 'init', array( 'KATINA_Redirect', 'maybe_redirect_prefixed' ), 1 );
+        add_filter( 'robots_txt', array( 'KATINA_Redirect', 'add_robots_disallow' ), 10, 2 );
         add_action( 'template_redirect', array( 'KATINA_Redirect', 'maybe_404_unmatched_link' ), 0 );
         add_action( 'template_redirect', array( 'KATINA_Redirect', 'maybe_redirect_fallback' ) );
 

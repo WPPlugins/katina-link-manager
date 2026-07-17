@@ -5,6 +5,32 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class KATINA_Redirect {
 
+    /**
+     * Keep crawlers out of the cloaked redirect path. The redirects already send
+     * X-Robots-Tag: noindex, but that only stops indexing, not crawling — search
+     * engines still fetch every /go/ URL to be told noindex, which burns crawl
+     * budget on a site with a lot of links. A Disallow stops the crawl outright.
+     */
+    public static function add_robots_disallow( $output, $public ) {
+        // When the site discourages search engines, WordPress already emits
+        // "Disallow: /", so there's nothing to add.
+        if ( ! $public ) {
+            return $output;
+        }
+
+        $prefix = trim( (string) get_option( 'katina_link_prefix', 'go' ), '/' );
+        if ( '' === $prefix ) {
+            return $output;
+        }
+
+        // robots.txt paths are from the domain root, so include the subdirectory
+        // for installs that live under a path (e.g. example.com/blog/go/).
+        $home_path = (string) wp_parse_url( home_url(), PHP_URL_PATH );
+        $home_path = '/' === $home_path ? '' : rtrim( $home_path, '/' );
+
+        return $output . 'Disallow: ' . $home_path . '/' . $prefix . '/' . "\n";
+    }
+
     public static function maybe_redirect_prefixed() {
         if ( is_admin() || wp_doing_cron() || wp_doing_ajax() ) {
             return;
