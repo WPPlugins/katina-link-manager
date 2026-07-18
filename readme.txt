@@ -4,7 +4,7 @@ Tags: affiliate links, link management, link cloaking, redirect, link tracking
 Requires at least: 6.2
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.2.1
+Stable tag: 1.2.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -72,6 +72,9 @@ Link health monitoring is optional and turned off by default. When you enable it
 5. Guided setup wizard with automatic migration detection.
 
 == Changelog ==
+
+= 1.2.2 =
+* Click logging on a redirect now happens after the visitor has already been sent on their way, instead of before. On PHP-FPM the redirect response is flushed and the connection closed first, then the click is written, so the database write no longer sits on the visitor's path. This keeps redirects fast under bursts of traffic to a single link (for example a newsletter landing on a large list), where the cloaked URL is the one request that can't be served from cache. Hosts without fastcgi_finish_request() keep the previous inline behaviour.
 
 = 1.2.1 =
 * Cloaked link paths are now disallowed in robots.txt (using your configured prefix). The redirects already sent X-Robots-Tag: noindex; the Disallow also keeps crawlers from spending crawl budget fetching redirect URLs just to be told noindex. Sites that discourage search engines are left untouched.

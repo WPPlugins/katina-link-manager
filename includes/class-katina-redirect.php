@@ -105,14 +105,6 @@ class KATINA_Redirect {
             return;
         }
 
-        if ( get_option( 'katina_enable_click_tracking', 'yes' ) === 'yes' ) {
-            try {
-                KATINA_Clicks::record( $link );
-            } catch ( \Throwable $e ) {
-                // Silently fail — redirect must always work
-            }
-        }
-
         header( 'X-Robots-Tag: noindex, nofollow', true );
         // Don't leak the originating page to the destination — small privacy win
         // and reduces fingerprinting surface for the destination operator.
@@ -120,8 +112,36 @@ class KATINA_Redirect {
         nocache_headers();
 
         $redirect_type = $link->get_redirect_type();
+        $track         = 'yes' === get_option( 'katina_enable_click_tracking', 'yes' );
+
+        // Send the visitor to the destination first, then record the click once
+        // the response is flushed, so the DB write stays off the redirect's
+        // critical path. On a cache-fronted site every /go/ hit is a full PHP
+        // request, and under a burst (a newsletter landing on a big list) those
+        // are the only uncacheable requests hitting origin — deferring the write
+        // means the visitor never waits on it. fastcgi_finish_request() closes
+        // the connection and lets the write drain behind it on PHP-FPM; other
+        // SAPIs fall back to logging inline before exit.
+        if ( $track && function_exists( 'fastcgi_finish_request' ) ) {
+            wp_redirect( $destination, $redirect_type );
+            fastcgi_finish_request();
+            self::record_click( $link );
+            exit;
+        }
+
+        if ( $track ) {
+            self::record_click( $link );
+        }
         wp_redirect( $destination, $redirect_type );
         exit;
+    }
+
+    private static function record_click( KATINA_Link $link ) {
+        try {
+            KATINA_Clicks::record( $link );
+        } catch ( \Throwable $e ) {
+            // The redirect has already been served; a logging failure must never surface.
+        }
     }
 
     private static function get_request_path() {
