@@ -25,11 +25,12 @@ if ( $terms ) {
 // Unschedule health check cron
 wp_clear_scheduled_hook( 'katina_health_check_cron' );
 
-// Drop clicks table
+// Drop plugin tables
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}katina_clicks" );
+$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}katina_link_index" );
 
 // Delete options
-$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'lp\_%'" );
+$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'katina\_%'" );
 
 // Flush rewrite rules
 flush_rewrite_rules();

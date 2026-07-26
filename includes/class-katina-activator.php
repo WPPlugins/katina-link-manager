@@ -7,6 +7,7 @@ class KATINA_Activator {
 
     public static function activate() {
         KATINA_Clicks_DB::create_table();
+        KATINA_Link_Index::create_table();
         self::migrate_legacy_data();
         self::set_default_options();
         // Link health checks make outbound HTTP requests, so they stay off until

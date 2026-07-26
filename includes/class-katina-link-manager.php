@@ -27,11 +27,13 @@ final class Katina_Link_Manager {
 
         KATINA_Link_Health::init();
         KATINA_Privacy::init();
+        KATINA_Link_Index::init();
 
         if ( is_admin() ) {
             KATINA_Admin::init();
             KATINA_Settings::init();
             KATINA_Reports::init();
+            KATINA_Link_Report::init();
             KATINA_Tools::init();
             KATINA_CSV::init();
             KATINA_Setup_Wizard::init();

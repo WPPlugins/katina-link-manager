@@ -4,7 +4,7 @@ Tags: affiliate links, link management, link cloaking, redirect, link tracking
 Requires at least: 6.2
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.2.2
+Stable tag: 1.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -31,6 +31,7 @@ Katina Link Manager helps you manage all your outbound links in one place. Creat
 * Link categories and tags
 * Gutenberg block and Classic Editor integration
 * Link Fixer — automatically syncs link attributes in your content
+* Link Index: scans your content for internal and external links, counts them per post, and flags orphan pages with no incoming links
 * Link health monitoring (optional, off by default — makes outbound requests to your link destinations)
 * CSV import/export
 * Nofollow, sponsored, UGC rel attributes
@@ -72,6 +73,14 @@ Link health monitoring is optional and turned off by default. When you enable it
 5. Guided setup wizard with automatic migration detection.
 
 == Changelog ==
+
+= 1.3.0 =
+* New Link Index screen. It reads every link out of your content directly from the database, so drafts, private posts, password-protected pages and noindexed content are all covered. A crawler-based tool sees none of those.
+* Each post, page and custom post type shows its incoming internal links, outgoing internal links, external links, and cloaked Katina links, with sorting and a post type filter.
+* Orphan pages, meaning nothing on your site links to them, are flagged in the list and can be filtered on their own.
+* Export the index to CSV or JSON, optionally including the SEO title and description from Yoast, Rank Math or SEOPress.
+* Scanning runs in batches from the admin screen so large sites don't time out, and individual posts are reindexed as you save them.
+* Uninstalling now removes the plugin's options. They were being looked up under the old pre-rename prefix, so they were being left behind.
 
 = 1.2.2 =
 * Click logging on a redirect now happens after the visitor has already been sent on their way, instead of before. On PHP-FPM the redirect response is flushed and the connection closed first, then the click is written, so the database write no longer sits on the visitor's path. This keeps redirects fast under bursts of traffic to a single link (for example a newsletter landing on a large list), where the cloaked URL is the one request that can't be served from cache. Hosts without fastcgi_finish_request() keep the previous inline behaviour.
