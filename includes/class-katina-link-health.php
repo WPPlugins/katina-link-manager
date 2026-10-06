@@ -12,6 +12,8 @@ class KATINA_Link_Health {
     const CRON_HOOK       = 'katina_health_check_cron';
     const RECHECK_HOOK    = 'katina_health_recheck_drain';
     const BATCH_SIZE      = 20;
+    const MAX_BODY_BYTES  = 262144;
+    const MAX_REDIRECTS   = 5;
 
     public static function init() {
         if ( ! self::is_enabled() ) {
@@ -68,44 +70,43 @@ class KATINA_Link_Health {
         $url  = $link->get_destination_url();
 
         if ( ! $url ) {
-            update_post_meta( $post_id, self::META_STATUS, 'no_url' );
-            update_post_meta( $post_id, self::META_HTTP_CODE, '' );
+            $result = self::result( 'no_url', '', '' );
+        } elseif ( ! KATINA_Link::is_safe_destination( $url ) || ! self::is_safe_outbound_host( $url ) ) {
+            // SSRF guards: scheme allowlist + private/reserved IP block.
+            $result = self::result( 'error', '', 'Refused: unsafe destination scheme or private IP' );
+        } else {
+            // Claim the slot first so a link that times out the cron run isn't
+            // re-picked at the head of every following batch.
             update_post_meta( $post_id, self::META_CHECKED_AT, gmdate( 'Y-m-d H:i:s' ) );
-            update_post_meta( $post_id, self::META_ERROR, '' );
-            return;
+            $result = self::classify( $url );
         }
 
-        // SSRF guards: scheme allowlist + private/reserved IP block.
-        if ( ! KATINA_Link::is_safe_destination( $url ) || ! self::is_safe_outbound_host( $url ) ) {
-            update_post_meta( $post_id, self::META_STATUS, 'error' );
-            update_post_meta( $post_id, self::META_HTTP_CODE, '' );
-            update_post_meta( $post_id, self::META_CHECKED_AT, gmdate( 'Y-m-d H:i:s' ) );
-            update_post_meta( $post_id, self::META_ERROR, 'Refused: unsafe destination scheme or private IP' );
-            return;
-        }
+        update_post_meta( $post_id, self::META_STATUS, $result['status'] );
+        update_post_meta( $post_id, self::META_HTTP_CODE, $result['code'] );
+        update_post_meta( $post_id, self::META_CHECKED_AT, gmdate( 'Y-m-d H:i:s' ) );
+        update_post_meta( $post_id, self::META_ERROR, $result['error'] );
+    }
 
+    /**
+     * Fetch a destination and classify it without touching post meta.
+     *
+     * Returns array( 'status' => string, 'code' => int|string, 'error' => string ).
+     */
+    public static function classify( $url ) {
+        // GET rather than HEAD: we need the final URL after redirects and a slice
+        // of the body to spot affiliate networks that answer 200 on a dead link.
         $args = array(
             'timeout'             => 15,
             'sslverify'           => true,
             'reject_unsafe_urls'  => true,
             'user-agent'          => 'Katina Link Manager Health Checker (WordPress)',
-            'redirection'         => 5,
+            'limit_response_size' => self::MAX_BODY_BYTES,
         );
 
-        $response = wp_remote_head( $url, $args );
+        list( $response, $final_url ) = self::fetch( $url, $args );
         $code     = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
 
-        // Many CDNs, tracking redirectors, and SaaS hosts return 4xx/405 for HEAD
-        // while serving 200 on GET. Fall back to GET so we don't flag them broken.
-        if ( is_wp_error( $response ) || ( $code >= 400 && $code < 500 ) ) {
-            $get_response = wp_remote_get( $url, $args );
-            if ( ! is_wp_error( $get_response ) ) {
-                $response = $get_response;
-                $code     = (int) wp_remote_retrieve_response_code( $get_response );
-            }
-        }
-
-        // A 4xx that looks like bot-protection or a method/auth refusal (Cloudflare,
+        // A 4xx that looks like bot-protection or an auth refusal (Cloudflare,
         // Akamai, tracking redirectors, SaaS hosts) usually means the destination is
         // alive but rejects a bare HTTP client — not a broken link. Retry once with
         // browser-style headers before classifying. If it still refuses us, downgrade
@@ -114,11 +115,7 @@ class KATINA_Link_Health {
         // as genuinely dead.
         $bot_block_codes = array( 400, 401, 403, 405, 406, 429 );
         if ( in_array( $code, $bot_block_codes, true ) ) {
-            $browser_args = array(
-                'timeout'             => 15,
-                'sslverify'           => true,
-                'reject_unsafe_urls'  => true,
-                'redirection'         => 5,
+            $browser_args = array_merge( $args, array(
                 'user-agent'          => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
                 'headers'             => array(
                     'Accept'          => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -127,41 +124,175 @@ class KATINA_Link_Health {
                     'Sec-Fetch-Mode'  => 'navigate',
                     'Sec-Fetch-Site'  => 'none',
                 ),
-            );
-            $browser_response = wp_remote_get( $url, $browser_args );
+            ) );
+            list( $browser_response, $browser_final_url ) = self::fetch( $url, $browser_args );
             if ( ! is_wp_error( $browser_response ) ) {
                 $browser_code = (int) wp_remote_retrieve_response_code( $browser_response );
                 if ( $browser_code < 400 || 404 === $browser_code || 410 === $browser_code ) {
                     // Either it resolved, or it's genuinely dead (404/410) even for a
                     // browser — let it fall through to normal classification.
-                    $response = $browser_response;
-                    $code     = $browser_code;
+                    $response  = $browser_response;
+                    $final_url = $browser_final_url;
+                    $code      = $browser_code;
+                } elseif ( 400 === $browser_code && ! self::is_bot_challenge( $browser_response ) ) {
+                    // A plain 400 with no challenge page is a tracker rejecting the
+                    // link itself (e.g. a deactivated campaign returning
+                    // {"status":false}), not bot protection.
+                    return self::result( 'broken', 400, 'Tracking link rejected (400 Bad Request) for a browser too; the campaign is probably deactivated' );
                 } elseif ( in_array( $browser_code, $bot_block_codes, true ) ) {
                     // Still refused with a realistic browser profile — treat as
                     // indeterminate rather than broken; humans typically get through.
-                    update_post_meta( $post_id, self::META_STATUS, 'unknown' );
-                    update_post_meta( $post_id, self::META_HTTP_CODE, $browser_code );
-                    update_post_meta( $post_id, self::META_CHECKED_AT, gmdate( 'Y-m-d H:i:s' ) );
-                    update_post_meta( $post_id, self::META_ERROR, 'Blocked by bot protection or method/auth refusal (browser UA also refused)' );
-                    return;
+                    return self::result( 'unknown', $browser_code, 'Blocked by bot protection or auth refusal (browser UA also refused)' );
                 }
             }
         }
 
         if ( is_wp_error( $response ) ) {
-            update_post_meta( $post_id, self::META_STATUS, 'error' );
-            update_post_meta( $post_id, self::META_HTTP_CODE, '' );
-            update_post_meta( $post_id, self::META_CHECKED_AT, gmdate( 'Y-m-d H:i:s' ) );
-            update_post_meta( $post_id, self::META_ERROR, $response->get_error_message() );
-            return;
+            return self::result( 'error', '', $response->get_error_message() );
         }
 
         $status = self::code_to_status( $code );
+        if ( 'healthy' !== $status ) {
+            return self::result( $status, $code, '' );
+        }
 
-        update_post_meta( $post_id, self::META_STATUS, $status );
-        update_post_meta( $post_id, self::META_HTTP_CODE, $code );
-        update_post_meta( $post_id, self::META_CHECKED_AT, gmdate( 'Y-m-d H:i:s' ) );
-        update_post_meta( $post_id, self::META_ERROR, '' );
+        // A 2xx/3xx only proves *something* answered. Affiliate networks answer
+        // dead links with a 200 "merchant closed" or generic comparison page, so
+        // inspect where the redirect chain actually ended.
+        $is_html   = false !== stripos( (string) wp_remote_retrieve_header( $response, 'content-type' ), 'html' );
+        $dead_end  = self::detect_dead_end( $final_url, $is_html ? wp_remote_retrieve_body( $response ) : '' );
+        if ( $dead_end ) {
+            return self::result( 'broken', $code, $dead_end );
+        }
+
+        if ( self::lost_tracking( $url, $final_url ) ) {
+            return self::result(
+                'unknown',
+                $code,
+                sprintf( 'Landed on %s with none of the link\'s tracking parameters; check the affiliate program is still active', $final_url )
+            );
+        }
+
+        return self::result( 'healthy', $code, '' );
+    }
+
+    private static function result( $status, $code, $error ) {
+        return array(
+            'status' => $status,
+            'code'   => $code,
+            'error'  => $error,
+        );
+    }
+
+    /**
+     * GET with redirects followed by hand, so every hop goes through the same
+     * scheme and private-IP checks as the first URL. Core's reject_unsafe_urls
+     * misses link-local (169.254/16, cloud metadata) and IPv6 targets.
+     *
+     * Returns array( response|WP_Error, final URL ).
+     */
+    private static function fetch( $url, $args ) {
+        $args['redirection'] = 0;
+        for ( $hop = 0; $hop <= self::MAX_REDIRECTS; $hop++ ) {
+            if ( $hop > 0 && ( ! KATINA_Link::is_safe_destination( $url ) || ! self::is_safe_outbound_host( $url ) ) ) {
+                return array( new WP_Error( 'katina_unsafe_redirect', 'Refused: redirect to an unsafe destination scheme or private IP' ), $url );
+            }
+            $response = wp_remote_get( $url, $args );
+            if ( is_wp_error( $response ) ) {
+                return array( $response, $url );
+            }
+            $code     = (int) wp_remote_retrieve_response_code( $response );
+            $location = wp_remote_retrieve_header( $response, 'location' );
+            if ( is_array( $location ) ) {
+                $location = end( $location );
+            }
+            if ( ! in_array( $code, array( 301, 302, 303, 307, 308 ), true ) || ! $location ) {
+                return array( $response, $url );
+            }
+            $url = WP_Http::make_absolute_url( $location, $url );
+        }
+        return array( new WP_Error( 'katina_too_many_redirects', 'Too many redirects' ), $url );
+    }
+
+    /**
+     * Pages that answer 200 but mean the link is dead. Patterns are matched
+     * case-insensitively against the final URL; body phrases against the first
+     * MAX_BODY_BYTES of an HTML page. Both lists are filterable.
+     */
+    private static function detect_dead_end( $final_url, $body ) {
+        $url_patterns = apply_filters(
+            'katina_health_dead_end_url_patterns',
+            array(
+                '#awin1\.com/closedMerchant#i'             => 'Affiliate network reports the merchant program as closed',
+                '#comparison\.financeads\.net#i'           => 'Affiliate network sends visitors to a generic comparison page instead of the merchant',
+                '#bluesnap\.com/jsp/not_found#i'           => 'Payment provider reports the product as unavailable',
+                '#typeform\.com/private-typeform#i'        => 'Destination form is private or no longer published',
+                '#^https?://[^/?\#]+/(?:[^?\#]*/)?(?:closure|closed|shutdown)/?(?:[?\#]|$)#i' => 'Destination is a closure notice',
+            )
+        );
+        foreach ( $url_patterns as $pattern => $reason ) {
+            if ( preg_match( $pattern, $final_url ) ) {
+                return $reason . ' (' . $final_url . ')';
+            }
+        }
+
+        if ( '' === (string) $body ) {
+            return '';
+        }
+
+        if ( preg_match( '#<title[^>]*>(.*?)</title>#is', $body, $m ) ) {
+            $title = wp_strip_all_tags( html_entity_decode( $m[1], ENT_QUOTES ) );
+            if ( preg_match( '#page not found|\b404\b\W{0,3}(?:not found|error|page)|\berror\W{0,3}404\b|^\W*404\W*$#i', trim( $title ) ) ) {
+                return 'Destination page is a "not found" page (' . $final_url . ')';
+            }
+        }
+
+        $phrases = apply_filters(
+            'katina_health_dead_end_phrases',
+            array( 'has permanently closed', 'has been permanently closed' )
+        );
+        // strip_tags, not wp_strip_all_tags: core's lazy <script> regex takes
+        // seconds on a hostile 256 KB body. Script text can't hold these phrases
+        // in any way that matters.
+        $text = strip_tags( $body ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- wp_strip_all_tags() runs a lazy <script> regex that takes seconds on a hostile 256 KB body.
+        foreach ( $phrases as $phrase ) {
+            if ( false !== stripos( $text, $phrase ) ) {
+                return sprintf( 'Destination says "%s" (%s)', $phrase, $final_url );
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * True when the link carried query parameters, the chain ended on a
+     * different host, and none of those parameters survived. That's the
+     * typical shape of a tracker that silently dropped a dead campaign.
+     */
+    private static function lost_tracking( $destination, $final_url ) {
+        $dest_query  = (string) wp_parse_url( $destination, PHP_URL_QUERY );
+        $final_query = (string) wp_parse_url( $final_url, PHP_URL_QUERY );
+        if ( '' === $dest_query || '' !== $final_query ) {
+            return false;
+        }
+        return self::bare_host( $destination ) !== self::bare_host( $final_url );
+    }
+
+    private static function bare_host( $url ) {
+        return preg_replace( '#^www\.#', '', strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) );
+    }
+
+    private static function is_bot_challenge( $response ) {
+        if ( wp_remote_retrieve_header( $response, 'cf-mitigated' ) ) {
+            return true;
+        }
+        $body = (string) wp_remote_retrieve_body( $response );
+        foreach ( array( 'just a moment', 'challenge-platform', 'captcha', 'attention required', 'access denied', 'verify you are human' ) as $marker ) {
+            if ( false !== stripos( $body, $marker ) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -209,12 +340,8 @@ class KATINA_Link_Health {
         if ( 404 === $code || 410 === $code ) {
             return 'broken';
         }
-        // Other 4xx (400/401/403/405/406/429) are almost always auth or anti-bot
-        // refusals from a live destination, not a dead link. Flag for manual review
-        // rather than crying broken.
-        if ( $code >= 400 && $code < 500 ) {
-            return 'unknown';
-        }
+        // Other 4xx were already retried as a browser in classify(); anything still
+        // here falls through to 'unknown' for manual review.
         if ( $code >= 500 ) {
             return 'server_error';
         }
@@ -357,17 +484,19 @@ class KATINA_Link_Health {
         return isset( $icons[ $status ] ) ? $icons[ $status ] : 'dashicons-editor-help';
     }
 
-    public static function render_badge( $status, $http_code = '' ) {
+    public static function render_badge( $status, $http_code = '', $error = '' ) {
         $label = self::get_status_label( $status );
         $icon  = self::get_status_icon( $status );
         $extra = $http_code ? ' <small class="katina-health-badge-code">(' . esc_html( $http_code ) . ')</small>' : '';
+        $title = $error ? ' title="' . esc_attr( $error ) . '"' : '';
 
         return sprintf(
-            '<span class="katina-health-badge katina-health-%1$s"><span class="dashicons %2$s" aria-hidden="true"></span><span class="katina-health-badge-label">%3$s</span></span>%4$s',
+            '<span class="katina-health-badge katina-health-%1$s"%5$s><span class="dashicons %2$s" aria-hidden="true"></span><span class="katina-health-badge-label">%3$s</span></span>%4$s',
             esc_attr( $status ),
             esc_attr( $icon ),
             esc_html( $label ),
-            $extra
+            $extra,
+            $title
         );
     }
 }

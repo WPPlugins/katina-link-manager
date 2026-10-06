@@ -269,7 +269,8 @@ class KATINA_Admin {
             case 'katina_health':
                 $status = get_post_meta( $post_id, KATINA_Link_Health::META_STATUS, true );
                 $code   = get_post_meta( $post_id, KATINA_Link_Health::META_HTTP_CODE, true );
-                echo wp_kses_post( KATINA_Link_Health::render_badge( $status ?: 'unchecked', $code ) );
+                $error  = get_post_meta( $post_id, KATINA_Link_Health::META_ERROR, true );
+                echo wp_kses_post( KATINA_Link_Health::render_badge( $status ?: 'unchecked', $code, $error ) );
                 break;
         }
     }
