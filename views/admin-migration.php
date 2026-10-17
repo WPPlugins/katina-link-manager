@@ -20,6 +20,7 @@ if ( isset( $_POST['katina_migrate_source'] ) && check_admin_referer( 'katina_ru
     if ( isset( $migrators[ $source_key ] ) ) {
         $class    = $migrators[ $source_key ];
         $migrator = new $class();
+        $migrator->set_adopt_prefix( 'auto' );
         $migration_result = $migrator->run();
         $migration_result['source'] = $class::get_source_name();
 

@@ -86,17 +86,28 @@ class KATINA_CLI {
     }
 
     /**
-     * Re-run a migration from a competitor plugin. Safe to run repeatedly:
-     * only clicks older than any existing click for each target link are imported.
+     * Migrate links and click history from a competitor plugin. Safe to run
+     * repeatedly: links are matched by their source ID and slug, and clicks
+     * resume after the last one imported for each link.
      *
      * ## OPTIONS
      *
      * <source>
      * : Source plugin slug. One of: thirstyaffiliates, prettylinks, linkcentral, easyaffiliatelinks.
      *
+     * [--dry-run]
+     * : Report what would be created and imported without writing anything.
+     *
+     * [--adopt-prefix]
+     * : ThirstyAffiliates only. Use its URL prefix and global defaults (redirect type, nofollow, new window, sponsored) as Katina's, so existing cloaked URLs keep working. Happens automatically when Katina has no links yet.
+     *
+     * [--rewrite-content]
+     * : Also rewrite post content, replacing the source plugin's shortcodes, tags and cloaked URLs with Katina links. Not needed when the compatibility layer is enough.
+     *
      * ## EXAMPLES
      *
-     *     wp katina-link-manager migrate thirstyaffiliates
+     *     wp katina-link-manager migrate thirstyaffiliates --dry-run
+     *     wp katina-link-manager migrate thirstyaffiliates --adopt-prefix
      */
     public static function migrate( $args, $assoc_args ) {
         $map = array(
@@ -116,12 +127,48 @@ class KATINA_CLI {
             WP_CLI::error( "No {$source} data found on this site." );
         }
 
-        WP_CLI::log( "Running {$class}::run()..." );
+        $dry_run = (bool) WP_CLI\Utils\get_flag_value( $assoc_args, 'dry-run', false );
+        $adopt   = WP_CLI\Utils\get_flag_value( $assoc_args, 'adopt-prefix', false ) ? true : 'auto';
+
+        $retention = (int) get_option( 'katina_clicks_retention_days', 365 );
+        if ( $retention > 0 ) {
+            WP_CLI::warning( sprintf(
+                'Click retention is %d days. Imported clicks older than that are deleted by the daily cleanup. Run `wp option update katina_clicks_retention_days 0` first to keep the full history.',
+                $retention
+            ) );
+        }
+
+        WP_CLI::log( ( $dry_run ? 'Dry run: ' : '' ) . "Running {$class}::run()..." );
         $migrator = new $class();
-        $results  = $migrator->run();
+        $migrator->set_dry_run( $dry_run )->set_adopt_prefix( $adopt );
+        $migrator->set_progress( function ( $done, $total, $results ) {
+            if ( 0 === $done % 25 || $done === $total ) {
+                WP_CLI::log( sprintf( '%d/%d links processed, %d clicks so far.', $done, $total, $results['clicks'] ) );
+            }
+        } );
+        $results = $migrator->run();
+
+        if ( ! empty( $results['prefix'] ) ) {
+            $p = $results['prefix'];
+            if ( $p['adopted'] ) {
+                WP_CLI::log( sprintf( '%s URL prefix "%s" (was "%s").', $dry_run ? 'Would adopt' : 'Adopted', $p['ta'], $p['katina'] ) );
+            } elseif ( $p['differs'] ) {
+                WP_CLI::warning( sprintf( 'Source prefix "%s" differs from Katina\'s "%s". Existing cloaked URLs will not resolve; re-run with --adopt-prefix to switch.', $p['ta'], $p['katina'] ) );
+            }
+        }
+        if ( ! empty( $results['slug_mismatch'] ) ) {
+            WP_CLI::warning( 'Slug changed on insert for: ' . implode( ', ', $results['slug_mismatch'] ) );
+        }
+
+        if ( ! $dry_run && WP_CLI\Utils\get_flag_value( $assoc_args, 'rewrite-content', false ) ) {
+            $scanner = new KATINA_Content_Scanner( $migrator->get_id_map(), $class::get_source_name() );
+            $scan    = $scanner->scan_and_replace();
+            WP_CLI::log( sprintf( 'Scanned %d posts, %d replacements.', $scan['posts_scanned'], $scan['replacements'] ) );
+        }
 
         WP_CLI::success( sprintf(
-            'Imported %d links, %d categories, %d clicks. Skipped: %d. Errors: %d.',
+            '%s %d links, %d categories, %d clicks. Skipped: %d. Errors: %d.',
+            $dry_run ? 'Would import' : 'Imported',
             $results['links'],
             $results['categories'],
             $results['clicks'],

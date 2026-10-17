@@ -76,7 +76,7 @@ class KATINA_Content_Scanner {
         );
 
         // Replace href attributes pointing to old TA cloaked URLs (e.g. site.com/go/slug).
-        $ta_prefix = get_option( 'ta_link_prefix', 'go' );
+        $ta_prefix = KATINA_Migrator_ThirstyAffiliates::get_link_prefix();
         $home_url  = home_url();
 
         $content = preg_replace_callback(
@@ -92,6 +92,9 @@ class KATINA_Content_Scanner {
             },
             $content
         );
+
+        $content = KATINA_ThirstyAffiliates_Compat::transform_ta_tags( $content, $this->id_map, $count );
+        $results['replacements'] += $count;
 
         return $content;
     }

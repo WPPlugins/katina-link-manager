@@ -19,6 +19,10 @@ class KATINA_Link {
         'rel_tags'           => '_katina_rel_tags',
     );
 
+    const SOURCE_META = '_katina_source_id';
+
+    const LAST_CLICK_META = '_katina_source_last_click_id';
+
     public function __construct( $post_id ) {
         $this->id   = (int) $post_id;
         $this->post = get_post( $this->id );

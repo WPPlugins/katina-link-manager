@@ -4,7 +4,7 @@ Tags: affiliate links, link management, link cloaking, redirect, link tracking
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 1.3.1
+Stable tag: 1.3.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -73,6 +73,16 @@ Link health monitoring is optional and turned off by default. When you enable it
 5. Guided setup wizard with automatic migration detection.
 
 == Changelog ==
+
+= 1.3.2 =
+* Migrating from ThirstyAffiliates now keeps your existing links working. Katina adopts ThirstyAffiliates' URL prefix and global defaults (redirect type, nofollow, new window, sponsored) when it has no links yet, or when you run `wp katina-link-manager migrate thirstyaffiliates --adopt-prefix`.
+* Links set to use ThirstyAffiliates' global redirect type no longer end up with an invalid one after migration. Global settings are resolved to their real values.
+* With ThirstyAffiliates deactivated, `[thirstylink]` shortcodes and `<ta>` tags in your content now render as proper Katina links, with the link's rel and target attributes. Your posts are not modified.
+* The content rewrite option now handles `<ta>` tags too, and `--rewrite-content` runs it from WP-CLI.
+* Imported ThirstyAffiliates clicks are no longer all marked as bots when no browser data was recorded. Country codes are imported, and referrer query strings are stripped as for native clicks.
+* The click import resumes where it stopped and picks up new ThirstyAffiliates clicks on a re-run. It reads clicks in batches by ID, so a million clicks migrate in under a minute with modest memory.
+* Draft ThirstyAffiliates links stay drafts, and trashed ones are skipped.
+* New `--dry-run` flag on `wp katina-link-manager migrate` reports what would be imported without writing anything.
 
 = 1.3.1 =
 * Link health now follows the redirect chain to where it actually ends. Links that land on an affiliate network's "merchant closed" page, a generic comparison page, a private form, a closure notice or a "not found" page are marked Broken instead of Healthy.

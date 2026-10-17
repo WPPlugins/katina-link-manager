@@ -36,50 +36,154 @@ class KATINA_Migrator_ThirstyAffiliates extends KATINA_Migrator {
         );
     }
 
-    public function run() {
-        global $wpdb;
+    const SOURCE = 'thirstyaffiliates';
 
-        $posts = get_posts( array(
-            'post_type'      => 'thirstylink',
-            'post_status'    => array( 'publish', 'draft', 'private' ),
-            'posts_per_page' => -1,
-            'no_found_rows'  => true,
+    const CLICK_BATCH = 2000;
+
+    private $globals = array();
+
+    public static function get_link_prefix() {
+        $prefix = get_option( 'ta_link_prefix', 'recommends' );
+        if ( 'custom' === $prefix ) {
+            $prefix = get_option( 'ta_link_prefix_custom', 'recommends' );
+        }
+        $prefix = trim( (string) $prefix, '/' );
+        return '' !== $prefix ? $prefix : 'recommends';
+    }
+
+    public function run() {
+        $this->globals = $this->read_globals();
+        $had_links     = $this->katina_has_links();
+
+        $ids = get_posts( array(
+            'post_type'        => 'thirstylink',
+            'post_status'      => array( 'publish', 'draft', 'private' ),
+            'posts_per_page'   => -1,
+            'fields'           => 'ids',
+            'orderby'          => 'ID',
+            'order'            => 'ASC',
+            'no_found_rows'    => true,
         ) );
 
-        foreach ( $posts as $post ) {
-            $meta = get_post_meta( $post->ID );
+        $this->results['prefix'] = $this->handle_prefix( $had_links );
 
-            $destination_url  = isset( $meta['_ta_destination_url'][0] ) ? $meta['_ta_destination_url'][0] : '';
-            $redirect_type    = isset( $meta['_ta_redirect_type'][0] ) ? $meta['_ta_redirect_type'][0] : 'default';
-            $nofollow         = isset( $meta['_ta_no_follow'][0] ) ? $this->normalize_bool( $meta['_ta_no_follow'][0] ) : 'default';
-            $new_window       = isset( $meta['_ta_new_window'][0] ) ? $this->normalize_bool( $meta['_ta_new_window'][0] ) : 'default';
-            $pass_query_str   = isset( $meta['_ta_pass_query_str'][0] ) ? $this->normalize_bool( $meta['_ta_pass_query_str'][0] ) : 'default';
-            $css_classes      = isset( $meta['_ta_css_classes'][0] ) ? $meta['_ta_css_classes'][0] : '';
-            $rel_tags         = isset( $meta['_ta_rel_tags'][0] ) ? $meta['_ta_rel_tags'][0] : '';
-
-            $link_id = $this->create_link( array(
-                'old_id'          => $post->ID,
-                'title'           => $post->post_title,
-                'slug'            => $post->post_name,
-                'destination_url' => $destination_url,
-                'redirect_type'   => $redirect_type,
-                'nofollow'        => $nofollow,
-                'sponsored'       => 'default',
-                'new_window'      => $new_window,
-                'css_classes'     => $css_classes,
-                'pass_query_str'  => $pass_query_str,
-                'rel_tags'        => $rel_tags,
-            ) );
-
-            if ( ! $link_id ) {
-                continue;
+        $total = count( $ids );
+        foreach ( $ids as $index => $post_id ) {
+            $this->migrate_one( (int) $post_id );
+            if ( $this->progress ) {
+                call_user_func( $this->progress, $index + 1, $total, $this->results );
             }
-
-            $this->migrate_categories( $post->ID, $link_id );
-            $this->migrate_clicks( $post->ID, $link_id );
+            if ( 0 === ( $index + 1 ) % 50 ) {
+                wp_cache_flush_runtime();
+            }
         }
 
         return $this->results;
+    }
+
+    private function read_globals() {
+        $additional = preg_split( '/\s+/', trim( (string) get_option( 'ta_additional_rel_tags', '' ) ), -1, PREG_SPLIT_NO_EMPTY );
+        $redirect   = (string) get_option( 'ta_link_redirect_type', '301' );
+
+        return array(
+            'redirect_type'  => in_array( $redirect, array( '301', '302', '307' ), true ) ? $redirect : '301',
+            'nofollow'       => $this->normalize_bool( get_option( 'ta_no_follow', 'yes' ) ),
+            'new_window'     => $this->normalize_bool( get_option( 'ta_new_window', 'yes' ) ),
+            'pass_query_str' => $this->normalize_bool( get_option( 'ta_pass_query_str', 'no' ) ),
+            'rel_tags'       => $additional,
+            'css_classes'    => trim( (string) get_option( 'ta_additional_css_classes', '' ) ),
+        );
+    }
+
+    private function katina_has_links() {
+        global $wpdb;
+        return (int) $wpdb->get_var(
+            "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'katina_link' AND post_status NOT IN ('trash', 'auto-draft')"
+        ) > 0;
+    }
+
+    private function handle_prefix( $had_links ) {
+        $ta_prefix     = self::get_link_prefix();
+        $katina_prefix = (string) get_option( 'katina_link_prefix', 'go' );
+        $info          = array(
+            'ta'      => $ta_prefix,
+            'katina'  => $katina_prefix,
+            'adopted' => false,
+            'differs' => $ta_prefix !== $katina_prefix,
+        );
+
+        $adopt = true === $this->adopt_prefix || ( 'auto' === $this->adopt_prefix && ! $had_links );
+        if ( ! $adopt || ! $info['differs'] ) {
+            return $info;
+        }
+
+        $info['adopted'] = true;
+        if ( $this->dry_run ) {
+            return $info;
+        }
+
+        update_option( 'katina_link_prefix', $ta_prefix );
+        update_option( 'katina_redirect_type', $this->globals['redirect_type'] );
+        update_option( 'katina_nofollow', $this->globals['nofollow'] );
+        update_option( 'katina_new_window', $this->globals['new_window'] );
+        update_option( 'katina_sponsored', in_array( 'sponsored', $this->globals['rel_tags'], true ) ? 'yes' : 'no' );
+        delete_option( 'rewrite_rules' );
+
+        return $info;
+    }
+
+    private function resolve_flag( $value, $fallback ) {
+        $value = strtolower( trim( (string) $value ) );
+        if ( '' === $value || 'global' === $value ) {
+            return $fallback;
+        }
+        return $this->normalize_bool( $value );
+    }
+
+    private function migrate_one( $post_id ) {
+        $post = get_post( $post_id );
+        if ( ! $post ) {
+            return;
+        }
+
+        $meta = get_post_meta( $post_id );
+        $g    = $this->globals;
+
+        $redirect_type = isset( $meta['_ta_redirect_type'][0] ) ? (string) $meta['_ta_redirect_type'][0] : 'global';
+        if ( ! in_array( $redirect_type, array( '301', '302', '307' ), true ) ) {
+            $redirect_type = $g['redirect_type'];
+        }
+
+        $all_rel   = preg_split( '/\s+/', trim( ( isset( $meta['_ta_rel_tags'][0] ) ? $meta['_ta_rel_tags'][0] : '' ) . ' ' . implode( ' ', $g['rel_tags'] ) ), -1, PREG_SPLIT_NO_EMPTY );
+        $sponsored = in_array( 'sponsored', $all_rel, true );
+        $rel_tags  = array_values( array_unique( array_diff( $all_rel, array( 'nofollow', 'sponsored' ) ) ) );
+
+        $css = trim( ( isset( $meta['_ta_css_classes'][0] ) ? $meta['_ta_css_classes'][0] : '' ) . ' ' . $g['css_classes'] );
+
+        $link_id = $this->create_link( array(
+            'source'          => self::SOURCE,
+            'old_id'          => $post_id,
+            'title'           => $post->post_title,
+            'slug'            => $post->post_name,
+            'status'          => 'publish' === $post->post_status ? 'publish' : 'draft',
+            'destination_url' => isset( $meta['_ta_destination_url'][0] ) ? $meta['_ta_destination_url'][0] : '',
+            'redirect_type'   => $redirect_type,
+            'nofollow'        => $this->resolve_flag( isset( $meta['_ta_no_follow'][0] ) ? $meta['_ta_no_follow'][0] : '', $g['nofollow'] ),
+            'sponsored'       => $sponsored ? 'yes' : 'no',
+            'new_window'      => $this->resolve_flag( isset( $meta['_ta_new_window'][0] ) ? $meta['_ta_new_window'][0] : '', $g['new_window'] ),
+            'css_classes'     => $css,
+            'pass_query_str'  => $this->resolve_flag( isset( $meta['_ta_pass_query_str'][0] ) ? $meta['_ta_pass_query_str'][0] : '', $g['pass_query_str'] ),
+            'rel_tags'        => implode( ' ', $rel_tags ),
+        ) );
+
+        if ( ! $link_id ) {
+            return;
+        }
+
+        if ( ! $this->dry_run ) {
+            $this->migrate_categories( $post_id, $link_id );
+        }
+        $this->migrate_clicks( $post_id, $link_id );
     }
 
     private function migrate_categories( $old_post_id, $link_id ) {
@@ -122,71 +226,106 @@ class KATINA_Migrator_ThirstyAffiliates extends KATINA_Migrator {
 
         $has_meta = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $meta_table ) ) === $meta_table;
 
-        // Only import TA clicks strictly older than the earliest existing click
-        // for this link, so re-running the migration never duplicates native tracking.
-        $cutoff = KATINA_Clicks_DB::get_earliest_clicked_at( $link_id );
+        $last_id = -1 === (int) $link_id ? false : get_post_meta( $link_id, KATINA_Link::LAST_CLICK_META, true );
+        $cutoff  = '';
+        if ( '' === $last_id || false === $last_id ) {
+            $last_id = 0;
+            // Links migrated by an earlier version carry no resume marker: only
+            // take clicks older than the first one already recorded natively.
+            if ( $link_id > 0 ) {
+                $cutoff = (string) KATINA_Clicks_DB::get_earliest_clicked_at( $link_id );
+            }
+        }
+        $last_id = (int) $last_id;
 
-        $where_clause = 'c.link_id = %d';
-        $where_args   = array( $old_post_id );
-
-        if ( $cutoff ) {
-            $where_clause .= ' AND c.date_clicked < %s';
-            $where_args[]  = $cutoff;
+        if ( $this->dry_run ) {
+            $sql  = "SELECT COUNT(*) FROM {$clicks_table} WHERE link_id = %d AND id > %d";
+            $args = array( $old_post_id, $last_id );
+            if ( $cutoff ) {
+                $sql   .= ' AND date_clicked < %s';
+                $args[] = $cutoff;
+            }
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+            $this->results['clicks'] += (int) $wpdb->get_var( $wpdb->prepare( $sql, $args ) );
+            return;
         }
 
-        if ( $has_meta ) {
-            $sql = "SELECT c.id, c.date_clicked,
-                        MAX( CASE WHEN m.meta_key = 'http_referer' THEN m.meta_value END ) AS referrer,
-                        MAX( CASE WHEN m.meta_key = 'browser_device' THEN m.meta_value END ) AS user_agent
-                    FROM {$clicks_table} c
-                    LEFT JOIN {$meta_table} m ON m.click_id = c.id
-                    WHERE {$where_clause}
-                    GROUP BY c.id, c.date_clicked
-                    ORDER BY c.date_clicked ASC";
-        } else {
-            $sql = "SELECT id, date_clicked, '' AS referrer, '' AS user_agent
-                    FROM {$clicks_table} c
-                    WHERE {$where_clause}
-                    ORDER BY c.date_clicked ASC";
-        }
+        while ( true ) {
+            $sql  = "SELECT id, date_clicked FROM {$clicks_table} WHERE link_id = %d AND id > %d";
+            $args = array( $old_post_id, $last_id );
+            if ( $cutoff ) {
+                $sql   .= ' AND date_clicked < %s';
+                $args[] = $cutoff;
+            }
+            $sql   .= ' ORDER BY id ASC LIMIT %d';
+            $args[] = self::CLICK_BATCH;
 
-        $batch_size = 1000;
-        $offset     = 0;
-
-        do {
-            // $sql composes WP table names + static placeholders; LIMIT/OFFSET are internal ints.
-            // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
-            $query  = $sql . " LIMIT {$batch_size} OFFSET {$offset}";
-            $clicks = $wpdb->get_results( $wpdb->prepare( $query, $where_args ) );
-            // phpcs:enable
-
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+            $clicks = $wpdb->get_results( $wpdb->prepare( $sql, $args ) );
             if ( empty( $clicks ) ) {
                 break;
             }
 
+            $click_meta = array();
+            if ( $has_meta ) {
+                $ids          = array_map( 'intval', wp_list_pluck( $clicks, 'id' ) );
+                $placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+                // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter
+                $meta_rows = $wpdb->get_results( $wpdb->prepare(
+                    "SELECT click_id, meta_key, meta_value FROM {$meta_table}
+                     WHERE meta_key IN ('http_referer', 'browser_device', 'user_geolocation') AND click_id IN ({$placeholders})",
+                    $ids
+                ) );
+                // phpcs:enable
+                foreach ( $meta_rows as $row ) {
+                    $click_meta[ (int) $row->click_id ][ $row->meta_key ] = (string) $row->meta_value;
+                }
+            }
+
             $rows = array();
             foreach ( $clicks as $click ) {
-                $referrer   = isset( $click->referrer ) ? (string) $click->referrer : '';
-                $user_agent = isset( $click->user_agent ) ? (string) $click->user_agent : '';
+                $m          = isset( $click_meta[ (int) $click->id ] ) ? $click_meta[ (int) $click->id ] : array();
+                $user_agent = isset( $m['browser_device'] ) ? $m['browser_device'] : '';
+                $country    = isset( $m['user_geolocation'] ) ? strtoupper( $m['user_geolocation'] ) : '';
+                $referrer   = isset( $m['http_referer'] ) ? $this->clean_referrer( $m['http_referer'] ) : '';
 
                 $rows[] = array(
                     'link_id'         => $link_id,
                     'clicked_at'      => $click->date_clicked,
                     'referrer'        => $referrer,
-                    'country_code'    => '',
+                    'country_code'    => preg_match( '/^[A-Z]{2}$/', $country ) ? $country : '',
                     'user_agent_hash' => $user_agent ? md5( $user_agent ) : '',
-                    'is_bot'          => $user_agent ? ( KATINA_Bot_Detector::is_bot( $user_agent ) ? 1 : 0 ) : 1,
+                    'is_bot'          => $user_agent && KATINA_Bot_Detector::is_bot( $user_agent ) ? 1 : 0,
                 );
             }
 
             $inserted = KATINA_Clicks_DB::bulk_insert( $rows );
-            if ( $inserted === false ) {
+            if ( false === $inserted ) {
                 $this->results['errors']++;
                 break;
             }
 
             $this->results['clicks'] += count( $rows );
-            $offset                   += $batch_size;
-        } while ( count( $clicks ) === $batch_size );
+            $last                     = end( $clicks );
+            $last_id                  = (int) $last->id;
+            update_post_meta( $link_id, KATINA_Link::LAST_CLICK_META, $last_id );
+
+            $count = count( $clicks );
+            unset( $clicks, $rows, $click_meta, $meta_rows );
+            if ( self::CLICK_BATCH > $count ) {
+                break;
+            }
+        }
+    }
+
+    private function clean_referrer( $referrer ) {
+        $referrer = esc_url_raw( $referrer );
+        if ( '' === $referrer ) {
+            return '';
+        }
+        $parts = wp_parse_url( $referrer );
+        $clean = ( isset( $parts['scheme'], $parts['host'] ) ? $parts['scheme'] . '://' . $parts['host'] : '' )
+               . ( isset( $parts['path'] ) ? $parts['path'] : '' );
+        return substr( $clean, 0, 2048 );
     }
 }

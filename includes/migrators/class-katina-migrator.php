@@ -11,9 +11,31 @@ abstract class KATINA_Migrator {
         'clicks'     => 0,
         'skipped'    => 0,
         'errors'     => 0,
+        'slug_mismatch' => array(),
     );
 
     protected $id_map = array();
+
+    protected $dry_run = false;
+
+    protected $adopt_prefix = false;
+
+    protected $progress = null;
+
+    public function set_dry_run( $dry_run ) {
+        $this->dry_run = (bool) $dry_run;
+        return $this;
+    }
+
+    public function set_adopt_prefix( $adopt ) {
+        $this->adopt_prefix = $adopt;
+        return $this;
+    }
+
+    public function set_progress( $callback ) {
+        $this->progress = is_callable( $callback ) ? $callback : null;
+        return $this;
+    }
 
     abstract public static function is_available();
 
@@ -98,23 +120,53 @@ abstract class KATINA_Migrator {
         return $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $full ) ) === $full;
     }
 
-    protected function create_link( array $data ) {
-        $slug = isset( $data['slug'] ) ? sanitize_title( $data['slug'] ) : '';
+    protected function find_by_source_id( $source, $old_id ) {
+        global $wpdb;
+        $id = $wpdb->get_var( $wpdb->prepare(
+            "SELECT p.ID FROM {$wpdb->posts} p
+             INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = %s AND pm.meta_value = %s
+             WHERE p.post_type = 'katina_link' AND p.post_status <> 'trash'
+             ORDER BY p.ID ASC LIMIT 1",
+            KATINA_Link::SOURCE_META,
+            $source . ':' . (int) $old_id
+        ) );
+        return $id ? (int) $id : 0;
+    }
 
-        if ( $slug ) {
+    protected function create_link( array $data ) {
+        $slug      = isset( $data['slug'] ) ? sanitize_title( $data['slug'] ) : '';
+        $source    = isset( $data['source'] ) ? $data['source'] : '';
+        $has_old   = isset( $data['old_id'] );
+        $source_id = $has_old && $source ? $source . ':' . (int) $data['old_id'] : '';
+
+        $existing_id = 0;
+        if ( $source_id ) {
+            $existing_id = $this->find_by_source_id( $source, $data['old_id'] );
+        }
+        if ( ! $existing_id && $slug ) {
             $existing = KATINA_Link::find_by_slug( $slug );
-            if ( $existing ) {
-                if ( isset( $data['old_id'] ) ) {
-                    $this->id_map[ $data['old_id'] ] = $existing->get_id();
+            $existing_id = $existing ? $existing->get_id() : 0;
+        }
+
+        if ( $existing_id ) {
+            if ( $has_old ) {
+                $this->id_map[ $data['old_id'] ] = $existing_id;
+                if ( $source_id && ! $this->dry_run && get_post_meta( $existing_id, KATINA_Link::SOURCE_META, true ) !== $source_id ) {
+                    update_post_meta( $existing_id, KATINA_Link::SOURCE_META, $source_id );
                 }
-                $this->results['skipped']++;
-                return $existing->get_id();
             }
+            $this->results['skipped']++;
+            return $existing_id;
+        }
+
+        if ( $this->dry_run ) {
+            $this->results['links']++;
+            return -1;
         }
 
         $post_id = wp_insert_post( array(
             'post_type'   => 'katina_link',
-            'post_status' => 'publish',
+            'post_status' => isset( $data['status'] ) ? $data['status'] : 'publish',
             'post_title'  => isset( $data['title'] ) ? sanitize_text_field( $data['title'] ) : '',
             'post_name'   => $slug,
         ), true );
@@ -122,6 +174,10 @@ abstract class KATINA_Migrator {
         if ( is_wp_error( $post_id ) ) {
             $this->results['errors']++;
             return false;
+        }
+
+        if ( $slug && get_post_field( 'post_name', $post_id ) !== $slug ) {
+            $this->results['slug_mismatch'][] = $slug;
         }
 
         $link = new KATINA_Link( $post_id );
@@ -136,7 +192,11 @@ abstract class KATINA_Migrator {
             'rel_tags'        => isset( $data['rel_tags'] ) ? $data['rel_tags'] : '',
         ) );
 
-        if ( isset( $data['old_id'] ) ) {
+        if ( $source_id ) {
+            update_post_meta( $post_id, KATINA_Link::SOURCE_META, $source_id );
+        }
+
+        if ( $has_old ) {
             $this->id_map[ $data['old_id'] ] = $post_id;
         }
 
