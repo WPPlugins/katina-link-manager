@@ -113,7 +113,7 @@ class KATINA_Link {
             // Use add_query_arg so query merging is safe instead of naive concat.
             parse_str( $request_query_string, $passed );
             if ( ! empty( $passed ) ) {
-                $url = add_query_arg( $passed, $url );
+                $url = add_query_arg( urlencode_deep( $passed ), $url );
             }
         }
         return $url;

@@ -178,6 +178,15 @@ class KATINA_ThirstyAffiliates_Compat {
             return 0;
         }
 
+        $prefixes = array_filter( array(
+            trim( (string) get_option( 'katina_link_prefix', 'go' ), '/' ),
+            trim( (string) get_option( 'ta_link_prefix', '' ), '/' ),
+            trim( (string) get_option( 'ta_link_prefix_custom', '' ), '/' ),
+        ) );
+        if ( ! in_array( $segments[0], $prefixes, true ) ) {
+            return 0;
+        }
+
         $link = KATINA_Link::find_by_slug( $segments[1] );
         return $link ? $link->get_id() : 0;
     }

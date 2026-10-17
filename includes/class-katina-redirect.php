@@ -98,7 +98,8 @@ class KATINA_Redirect {
     }
 
     private static function do_redirect( KATINA_Link $link ) {
-        $query_string = isset( $_SERVER['QUERY_STRING'] ) ? sanitize_text_field( wp_unslash( $_SERVER['QUERY_STRING'] ) ) : '';
+        // parse_str() in get_final_destination_url() does the parsing; sanitize_text_field() would strip %XX octets.
+        $query_string = isset( $_SERVER['QUERY_STRING'] ) ? wp_unslash( $_SERVER['QUERY_STRING'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
         $destination  = $link->get_final_destination_url( $query_string );
 
         if ( ! $destination || ! KATINA_Link::is_safe_destination( $destination ) ) {
