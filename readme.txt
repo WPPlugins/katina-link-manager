@@ -4,7 +4,7 @@ Tags: affiliate links, link management, link cloaking, redirect, link tracking
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 1.3.2
+Stable tag: 1.3.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -73,6 +73,9 @@ Link health monitoring is optional and turned off by default. When you enable it
 5. Guided setup wizard with automatic migration detection.
 
 == Changelog ==
+
+= 1.3.3 =
+* Destination URLs keep their percent-encoded characters (like %2B or %2F) when saved, imported or migrated. Previously these were stripped, which could break affiliate tracking codes. Re-save or re-migrate any link whose destination contains encoded characters.
 
 = 1.3.2 =
 * Migrating from ThirstyAffiliates now keeps your existing links working. Katina adopts ThirstyAffiliates' URL prefix and global defaults (redirect type, nofollow, new window, sponsored) when it has no links yet, or when you run `wp katina-link-manager migrate thirstyaffiliates --adopt-prefix`.

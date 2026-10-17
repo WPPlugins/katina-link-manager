@@ -134,7 +134,11 @@ class KATINA_Link {
     public function save_meta( array $data ) {
         foreach ( self::META_KEYS as $key => $meta_key ) {
             if ( isset( $data[ $key ] ) ) {
-                update_post_meta( $this->id, $meta_key, sanitize_text_field( $data[ $key ] ) );
+                // sanitize_text_field() strips percent-encoded octets, which breaks affiliate URLs.
+                $value = 'destination_url' === $key
+                    ? esc_url_raw( $data[ $key ], array( 'http', 'https' ) )
+                    : sanitize_text_field( $data[ $key ] );
+                update_post_meta( $this->id, $meta_key, $value );
             }
         }
     }
