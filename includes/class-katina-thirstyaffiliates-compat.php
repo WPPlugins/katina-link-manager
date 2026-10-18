@@ -55,8 +55,9 @@ class KATINA_ThirstyAffiliates_Compat {
 
         $text = '' !== trim( (string) $content ) ? wp_kses_post( $content ) : esc_html( $atts['linktext'] );
 
+        // Like ThirstyAffiliates, show plain text when the link no longer exists.
         if ( empty( $link_ids ) ) {
-            return self::fallback( $atts['href'], $text );
+            return $text;
         }
 
         $link = new KATINA_Link( $link_ids[ array_rand( $link_ids ) ] );
@@ -104,8 +105,11 @@ class KATINA_ThirstyAffiliates_Compat {
                     $katina_id = self::link_id_from_url( $href );
                 }
 
+                // A linkid that no longer resolves renders as plain text, as it did under ThirstyAffiliates.
                 if ( ! $katina_id ) {
-                    return self::fallback( $href, $inner );
+                    return ! $old_id && $href && KATINA_Link::is_safe_destination( $href )
+                        ? '<a href="' . esc_url( $href ) . '">' . $inner . '</a>'
+                        : $inner;
                 }
 
                 $link = new KATINA_Link( $katina_id );
@@ -146,13 +150,6 @@ class KATINA_ThirstyAffiliates_Compat {
         }
 
         return $html . '>' . $text . '</a>';
-    }
-
-    private static function fallback( $href, $text ) {
-        if ( $href && KATINA_Link::is_safe_destination( $href ) ) {
-            return '<a href="' . esc_url( $href ) . '">' . $text . '</a>';
-        }
-        return $text;
     }
 
     public static function link_id_from_old_id( $old_id ) {

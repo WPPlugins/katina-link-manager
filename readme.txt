@@ -4,7 +4,7 @@ Tags: affiliate links, link management, link cloaking, redirect, link tracking
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 1.3.4
+Stable tag: 1.3.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -73,6 +73,9 @@ Link health monitoring is optional and turned off by default. When you enable it
 5. Guided setup wizard with automatic migration detection.
 
 == Changelog ==
+
+= 1.3.5 =
+* `<ta>` tags and `[thirstylink]` shortcodes pointing to a ThirstyAffiliates link that no longer exists now show as plain text, as they did under ThirstyAffiliates, instead of linking to a missing page.
 
 = 1.3.4 =
 * Links set to pass the query string on now forward it intact. Encoded characters such as %2B were previously stripped or turned into spaces.
