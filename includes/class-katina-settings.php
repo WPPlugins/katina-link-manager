@@ -15,6 +15,23 @@ class KATINA_Settings {
         add_action( 'init', array( __CLASS__, 'maybe_flush_rewrites' ), 99 );
     }
 
+    // Before 1.4.0, saving one settings tab stored an empty string for every option on the other tabs.
+    public static function repair_blanked_options() {
+        if ( get_option( 'katina_blank_options_repaired' ) ) {
+            return;
+        }
+        $never_empty = array( 'katina_link_prefix', 'katina_redirect_type', 'katina_nofollow', 'katina_sponsored', 'katina_new_window', 'katina_pass_query_str', 'katina_content_link_attributes', 'katina_enable_click_tracking', 'katina_disable_ip_collection', 'katina_enable_link_fixer', 'katina_enable_link_health' );
+        foreach ( $never_empty as $option ) {
+            if ( '' === get_option( $option ) ) {
+                delete_option( $option );
+                if ( 'katina_link_prefix' === $option ) {
+                    add_action( 'init', 'flush_rewrite_rules', 99 );
+                }
+            }
+        }
+        update_option( 'katina_blank_options_repaired', '1' );
+    }
+
     public static function schedule_rewrite_flush() {
         update_option( 'katina_flush_rewrite_rules', true );
     }
@@ -92,6 +109,13 @@ class KATINA_Settings {
         self::add_field( 'katina_content_link_attributes', __( 'Apply to Links in Content', 'katina-link-manager' ), 'select', 'katina_link_defaults', 'katina-settings-general', 'yes', array( 'yes' => 'Yes', 'no' => 'No' ), __( 'Adds each link\'s rel and new-window settings to links you pasted into posts by hand. Attributes already on the link are kept.', 'katina-link-manager' ) );
         self::add_field( 'katina_pass_query_str', __( 'Default Pass Query Strings', 'katina-link-manager' ), 'select', 'katina_link_defaults', 'katina-settings-general', 'no', array( 'yes' => 'Yes', 'no' => 'No' ) );
 
+        add_settings_section( 'katina_external_links', __( 'External Links', 'katina-link-manager' ), null, 'katina-settings-general' );
+
+        self::add_field( 'katina_ext_new_window', __( 'Open in New Tab', 'katina-link-manager' ), 'select', 'katina_external_links', 'katina-settings-general', 'no', array( 'yes' => 'Yes', 'no' => 'No' ), __( 'Opens links to other sites in a new tab, unless the link already sets a target.', 'katina-link-manager' ) );
+        self::add_field( 'katina_ext_rel', __( 'Add rel Values', 'katina-link-manager' ), 'multicheck', 'katina_external_links', 'katina-settings-general', '', array( 'nofollow' => 'nofollow', 'noreferrer' => 'noreferrer', 'ugc' => 'ugc' ), __( 'Added to links to other sites. Values already on a link are kept.', 'katina-link-manager' ) );
+        self::add_field( 'katina_ext_excluded_domains', __( 'Excluded Domains', 'katina-link-manager' ), 'textarea', 'katina_external_links', 'katina-settings-general', '', array(), __( 'One per line. Links to these domains and their subdomains are left alone.', 'katina-link-manager' ) );
+        self::add_field( 'katina_ext_comments', __( 'Apply to Comments', 'katina-link-manager' ), 'select', 'katina_external_links', 'katina-settings-general', 'yes', array( 'yes' => 'Yes', 'no' => 'No' ) );
+
         // Tracking tab
         add_settings_section( 'katina_tracking', __( 'Click Tracking', 'katina-link-manager' ), null, 'katina-settings-tracking' );
 
@@ -129,11 +153,27 @@ class KATINA_Settings {
                     return in_array( $value, $allowed, true ) ? $value : '';
                 };
                 break;
+            case 'multicheck':
+                $allowed     = array_keys( $options );
+                $sanitize_cb = function ( $value ) use ( $allowed ) {
+                    $value = is_array( $value ) ? $value : preg_split( '/\s+/', (string) $value );
+                    return implode( ' ', array_values( array_intersect( $allowed, array_map( 'sanitize_key', $value ) ) ) );
+                };
+                break;
             case 'text':
             default:
                 $sanitize_cb = 'sanitize_text_field';
                 break;
         }
+
+        // Every tab posts to the same settings group, so options.php sends null for fields on the other tabs.
+        $field_cb    = $sanitize_cb;
+        $sanitize_cb = function ( $value ) use ( $id, $default, $field_cb ) {
+            if ( null === $value ) {
+                return get_option( $id, $default );
+            }
+            return call_user_func( $field_cb, $value );
+        };
 
         register_setting( 'katina_settings_group', $id, array(
             'type'              => self::setting_type_for( $type ),
@@ -163,6 +203,13 @@ class KATINA_Settings {
                         echo '<option value="' . esc_attr( $opt_val ) . '" ' . selected( $value, $opt_val, false ) . '>' . esc_html( $opt_label ) . '</option>';
                     }
                     echo '</select>';
+                    break;
+                case 'multicheck':
+                    $checked = preg_split( '/\s+/', (string) $value, -1, PREG_SPLIT_NO_EMPTY );
+                    echo '<input type="hidden" name="' . esc_attr( $id ) . '[]" value="" />';
+                    foreach ( $options as $opt_val => $opt_label ) {
+                        echo '<label style="margin-right:16px"><input type="checkbox" name="' . esc_attr( $id ) . '[]" value="' . esc_attr( $opt_val ) . '" ' . checked( in_array( $opt_val, $checked, true ), true, false ) . ' /> ' . esc_html( $opt_label ) . '</label>';
+                    }
                     break;
                 case 'textarea':
                     echo '<textarea name="' . esc_attr( $id ) . '" rows="6" class="large-text">' . esc_textarea( $value ) . '</textarea>';

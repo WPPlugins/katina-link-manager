@@ -4,7 +4,7 @@ Tags: affiliate links, link management, link cloaking, redirect, link tracking
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 1.3.6
+Stable tag: 1.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -35,6 +35,7 @@ Katina Link Manager helps you manage all your outbound links in one place. Creat
 * Link health monitoring (optional, off by default — makes outbound requests to your link destinations)
 * CSV import/export
 * Nofollow, sponsored, UGC rel attributes
+* External links: open links to other sites in a new tab and add nofollow, noreferrer or ugc, with excluded domains
 * Query string passthrough
 * Dashboard with click statistics and health overview
 * Reports: clicks per day, top referrers, top countries, per link or site-wide, with CSV export
@@ -73,6 +74,10 @@ Link health monitoring is optional and turned off by default. When you enable it
 5. Guided setup wizard with automatic migration detection.
 
 == Changelog ==
+
+= 1.4.0 =
+* New External Links settings: open links to other sites in a new tab, add nofollow, noreferrer or ugc to them, and exclude domains you trust. Applies to post content and, optionally, comments. Anything already set on a link is kept.
+* Fixed: saving one settings tab cleared the settings on the other tabs, including the URL prefix, which broke every cloaked link. Settings cleared this way are restored to their defaults on update.
 
 = 1.3.6 =
 * New "Never" choice for Default Sponsored. It removes rel="sponsored" from every link, including links set to Yes and custom rel tags.

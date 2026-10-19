@@ -30,6 +30,7 @@ final class Katina_Link_Manager {
         KATINA_Link_Index::init();
         KATINA_ThirstyAffiliates_Compat::init();
         KATINA_Content_Links::init();
+        add_action( 'init', array( 'KATINA_Settings', 'repair_blanked_options' ), -1 );
 
         if ( is_admin() ) {
             KATINA_Admin::init();
