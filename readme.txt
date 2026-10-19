@@ -4,7 +4,7 @@ Tags: affiliate links, link management, link cloaking, redirect, link tracking
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 1.3.5
+Stable tag: 1.3.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -73,6 +73,10 @@ Link health monitoring is optional and turned off by default. When you enable it
 5. Guided setup wizard with automatic migration detection.
 
 == Changelog ==
+
+= 1.3.6 =
+* New "Never" choice for Default Sponsored. It removes rel="sponsored" from every link, including links set to Yes and custom rel tags.
+* Links you paste into posts by hand now get the link's nofollow, sponsored and new-window settings when the page renders. Attributes already on the link are kept. Turn it off under Settings → Apply to Links in Content.
 
 = 1.3.5 =
 * `<ta>` tags and `[thirstylink]` shortcodes pointing to a ThirstyAffiliates link that no longer exists now show as plain text, as they did under ThirstyAffiliates, instead of linking to a missing page.

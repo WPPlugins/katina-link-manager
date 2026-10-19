@@ -123,6 +123,9 @@ class KATINA_ThirstyAffiliates_Compat {
 
     public static function build_anchor( KATINA_Link $link, $text, array $overrides = array() ) {
         $rel = isset( $overrides['rel'] ) && '' !== $overrides['rel'] ? $overrides['rel'] : $link->get_rel_tags();
+        if ( KATINA_Link::sponsored_disabled() ) {
+            $rel = trim( preg_replace( '/\s+/', ' ', preg_replace( '/(^|\s)sponsored(?=\s|$)/i', ' ', $rel ) ) );
+        }
 
         if ( isset( $overrides['target'] ) && '' !== $overrides['target'] ) {
             $target = $overrides['target'];

@@ -60,7 +60,14 @@ class KATINA_Link {
         return $val === 'yes';
     }
 
+    public static function sponsored_disabled() {
+        return get_option( 'katina_sponsored', 'no' ) === 'never';
+    }
+
     public function is_sponsored() {
+        if ( self::sponsored_disabled() ) {
+            return false;
+        }
         $val = get_post_meta( $this->id, self::META_KEYS['sponsored'], true );
         if ( ! $val || $val === 'default' ) {
             return get_option( 'katina_sponsored', 'no' ) === 'yes';
@@ -99,6 +106,9 @@ class KATINA_Link {
         $custom = get_post_meta( $this->id, self::META_KEYS['rel_tags'], true );
         if ( $custom ) {
             $tags = array_merge( $tags, array_map( 'trim', explode( ' ', $custom ) ) );
+        }
+        if ( self::sponsored_disabled() ) {
+            $tags = array_diff( $tags, array( 'sponsored' ) );
         }
         return implode( ' ', array_unique( $tags ) );
     }

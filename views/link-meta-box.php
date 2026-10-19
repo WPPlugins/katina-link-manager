@@ -61,7 +61,7 @@ $rel_tags      = get_post_meta( $link->get_id(), '_katina_rel_tags', true );
             <select id="katina_sponsored" name="katina_sponsored">
                 <option value="default" <?php selected( $sponsored, 'default' ); ?>><?php
                     /* translators: %s: site default value (Yes or No) */
-                    printf( esc_html__( 'Default (%s)', 'katina-link-manager' ), get_option( 'katina_sponsored', 'no' ) === 'yes' ? esc_html__( 'Yes', 'katina-link-manager' ) : esc_html__( 'No', 'katina-link-manager' ) );
+                    printf( esc_html__( 'Default (%s)', 'katina-link-manager' ), KATINA_Link::sponsored_disabled() ? esc_html__( 'Never', 'katina-link-manager' ) : ( get_option( 'katina_sponsored', 'no' ) === 'yes' ? esc_html__( 'Yes', 'katina-link-manager' ) : esc_html__( 'No', 'katina-link-manager' ) ) );
                 ?></option>
                 <option value="yes" <?php selected( $sponsored, 'yes' ); ?>><?php esc_html_e( 'Yes', 'katina-link-manager' ); ?></option>
                 <option value="no" <?php selected( $sponsored, 'no' ); ?>><?php esc_html_e( 'No', 'katina-link-manager' ); ?></option>

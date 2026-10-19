@@ -29,6 +29,7 @@ final class Katina_Link_Manager {
         KATINA_Privacy::init();
         KATINA_Link_Index::init();
         KATINA_ThirstyAffiliates_Compat::init();
+        KATINA_Content_Links::init();
 
         if ( is_admin() ) {
             KATINA_Admin::init();
